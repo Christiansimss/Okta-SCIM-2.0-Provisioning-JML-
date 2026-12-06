@@ -1,54 +1,28 @@
-# 🔄 Okta SCIM 2.0 Provisioning: Joiner → Mover → Leaver
+# Okta SCIM 2.0 Provisioning Lab (Joiner / Mover / Leaver)
 
-I built a Python SCIM 2.0 server and connected it to Okta Lifecycle Management to automate Joiner / Mover / Leaver provisioning, including profile sync, deprovisioning and group push. I inspected the raw SCIM API traffic for each event to confirm provisioning worked at the protocol level, not just in the Okta console.
+I wanted to see what actually happens when Okta provisions a user into an app, not just the green checkmark in the admin console. So I wrote a small SCIM 2.0 server in Python, put it behind an ngrok tunnel, and pointed Okta Lifecycle Management at it. Then I ran a new hire, a role change, an offboarding and a group push through it and logged every request Okta sent.
 
----
+## Why
 
-## 💡 Why I Built This
+Most of the IAM job postings I've looked at mention user lifecycle automation or SCIM somewhere. I understood the idea (create the account when someone's hired, update it when they move, disable it when they leave), but I hadn't seen the API calls behind it. Building the receiving end myself was the easiest way to see them.
 
-Manual account management is slow and risky: new hires wait days for access, role changes leave people with permissions they no longer need, and accounts stay active after someone leaves. I built this lab to learn how organizations automate that entire lifecycle, so the identity provider, not a ticket queue, keeps every downstream app in sync.
-
----
-
-## ✅ What This Lab Demonstrates
-
-- Automated **user provisioning and deprovisioning** with Okta Lifecycle Management
-- How **SCIM 2.0** works at the API level (`POST`, `PUT`, `PATCH`, `GET`)
-- **Joiner / Mover / Leaver** workflows end to end
-- **Group Push** to manage downstream access through group membership
-- Securing a provisioning connector with **bearer token authentication**
-- Troubleshooting provisioning by reading **raw request logs**
-
----
-
-## 🏗️ Architecture
+## Setup
 
 ```
-┌──────────────┐     HTTPS (SCIM 2.0)      ┌──────────────┐     HTTP      ┌───────────────────────┐
-│     Okta     │ ────────────────────────▶ │ ngrok tunnel │ ────────────▶ │ Python SCIM server    │
-│ (Lifecycle   │   Bearer token in header  │  (public     │               │ (Flask, localhost:8080)│
-│  Management) │ ◀──────────────────────── │   HTTPS URL) │ ◀──────────── │ + request log         │
-└──────────────┘      JSON responses       └──────────────┘               └───────────────────────┘
+Okta  --(HTTPS + bearer token)-->  ngrok  -->  scim_server.py (Flask, port 8080)
 ```
 
-| Component | Role |
-|---|---|
-| Okta (Integrator Free Plan) | Identity provider; source of truth for users and groups |
-| `src/scim_server.py` | Target "app" that receives SCIM requests and stores users/groups |
-| ngrok | Gives the local server a public HTTPS URL Okta can reach |
-| `logs/scim_requests.log` | Every request Okta sends, with method, path, body and status |
+- **Okta Integrator Free Plan**: the identity provider
+- **src/scim_server.py**: stands in for the "app". It stores users and groups in memory and logs every request to `logs/scim_requests.log`
+- **ngrok**: gives the local server a public HTTPS URL so Okta can reach it
+
+I used port 8080 instead of 5000 because macOS uses 5000 for AirPlay.
 
 ---
 
-## 🧰 Tech Stack
+## Part 1: Get the server running
 
-Okta Lifecycle Management · SCIM 2.0 · Python 3 · Flask · ngrok · REST APIs
-
----
-
-## Phase 1: Build and Expose the SCIM Server
-
-### Step 1: Set up the project
+### 1. Install
 
 ```bash
 git clone https://github.com/Christiansimss/Okta-SCIM-2.0-Provisioning-JML-.git
@@ -57,19 +31,19 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### Step 2: Start the server with a bearer token
+### 2. Start the server
 
-Generate a long random token. Okta will send it with every request, and the server rejects anything without it.
+The server won't start without a token, and it rejects any request that doesn't send it. I generated a random one:
 
 ```bash
 export SCIM_TOKEN=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
-echo $SCIM_TOKEN        # copy this, you'll paste it into Okta in Step 6
+echo $SCIM_TOKEN    # save this for step 6
 python src/scim_server.py
 ```
 
-![Step 2 – SCIM server running](screenshots/02-server-running.png)
+![Server running](screenshots/02-server-running.png)
 
-### Step 3: Expose the server with ngrok
+### 3. Open the tunnel
 
 In a second terminal:
 
@@ -77,131 +51,116 @@ In a second terminal:
 ngrok http 8080
 ```
 
-Copy the `https://....ngrok-free.app` forwarding URL.
+Copy the `https://...ngrok-free.app` URL. It changes every time you restart ngrok on the free plan, so if you restart it, update the URL in Okta too.
 
-![Step 3 – ngrok tunnel](screenshots/03-ngrok-tunnel.png)
+![ngrok tunnel](screenshots/03-ngrok-tunnel.png)
 
 ---
 
-## Phase 2: Connect Okta
+## Part 2: Connect Okta
 
-### Step 4: Create the app integration
+### 4. Create the app
 
-**Okta Admin Console → Applications → Applications → Create App Integration → SAML 2.0**
+In the Okta admin console: **Applications > Create App Integration > SAML 2.0**. I named it `SCIM JML Lab` and used placeholder SSO URLs, since I was only testing provisioning here.
 
-- App name: `SCIM JML Lab`
-- Single sign-on URL and Audience URI: placeholder values (e.g. `https://example.com/sso`). This lab tests provisioning, not SSO.
+![App created](screenshots/04-app-integration.png)
 
-![Step 4 – App integration created](screenshots/04-app-integration.png)
+### 5. Turn on SCIM
 
-### Step 5: Turn on SCIM provisioning
+**General > App Settings > Edit**, set Provisioning to **SCIM**, and save. A Provisioning tab shows up after this.
 
-**General tab → App Settings → Edit → Provisioning: SCIM → Save**
+![SCIM enabled](screenshots/05-scim-enabled.png)
 
-![Step 5 – SCIM enabled](screenshots/05-scim-enabled.png)
+### 6. Point Okta at the server
 
-### Step 6: Configure the SCIM connection
+**Provisioning > Integration > Edit**
 
-**Provisioning tab → Integration → Edit**
-
-| Setting | Value |
+| Setting | What I used |
 |---|---|
-| SCIM connector base URL | `https://<your-ngrok-url>/scim/v2` |
-| Unique identifier field for users | `userName` |
-| Supported provisioning actions | Push New Users, Push Profile Updates, Push Groups, Import New Users and Profile Updates |
+| SCIM connector base URL | `https://<ngrok-url>/scim/v2` |
+| Unique identifier field | `userName` |
+| Provisioning actions | Push New Users, Push Profile Updates, Push Groups, Import New Users and Profile Updates |
 | Authentication Mode | HTTP Header |
-| Authorization | Bearer `<your SCIM_TOKEN>` |
+| Authorization | the `SCIM_TOKEN` from step 2 |
 
-Click **Test Connector Configuration**, then **Save**.
+Then **Test Connector Configuration** and save.
 
-![Step 6 – Connector test passed](screenshots/06-connector-test.png)
+![Connector test](screenshots/06-connector-test.png)
 
-### Step 7: Enable lifecycle actions
+### 7. Turn on lifecycle actions
 
-**Provisioning tab → To App → Edit** and enable:
+**Provisioning > To App > Edit**: enable Create Users, Update User Attributes and Deactivate Users.
 
-- ✅ Create Users
-- ✅ Update User Attributes
-- ✅ Deactivate Users
-
-![Step 7 – To App settings](screenshots/07-to-app-settings.png)
+![To App settings](screenshots/07-to-app-settings.png)
 
 ---
 
-## Phase 3: Test the Lifecycle
+## Part 3: Run the lifecycle
 
-For each test, take two screenshots: the action in Okta, and the request that showed up in the server log.
+For each test I took one screenshot in Okta and one of the server log so you can see both sides.
 
-### Step 8: 🟢 Joiner (new hire)
+### 8. Joiner
 
-Create a test user in Okta (**Directory → People → Add Person**) and assign them to `SCIM JML Lab`.
+Created a test user in **Directory > People** and assigned them to the app.
 
-**Expected:** `POST /scim/v2/Users` → `201 Created`
+Okta sent `POST /scim/v2/Users` and the server returned `201`.
 
-![Step 8a – Joiner in Okta](screenshots/08a-joiner-okta.png)
-![Step 8b – Joiner request log](screenshots/08b-joiner-log.png)
+![Joiner in Okta](screenshots/08a-joiner-okta.png)
+![Joiner log](screenshots/08b-joiner-log.png)
 
-### Step 9: 🟡 Mover (role change)
+### 9. Mover
 
-Edit the user's profile in Okta (e.g. change **Title** or **Department**).
+Changed the user's title and department in Okta.
 
-**Expected:** `PUT /scim/v2/Users/{id}` → `200 OK` with the updated attribute
+Okta sent `PUT /scim/v2/Users/{id}` with the full updated profile, and the server returned `200`.
 
-![Step 9a – Mover in Okta](screenshots/09a-mover-okta.png)
-![Step 9b – Mover request log](screenshots/09b-mover-log.png)
+![Mover in Okta](screenshots/09a-mover-okta.png)
+![Mover log](screenshots/09b-mover-log.png)
 
-### Step 10: 🔴 Leaver (offboarding)
+### 10. Leaver
 
-Deactivate the user in Okta (or unassign them from the app).
+Deactivated the user in Okta.
 
-**Expected:** a `PATCH` or `PUT` setting `"active": false` → `200 OK`. The account is disabled, not deleted, which keeps the audit trail.
+Okta didn't send a delete. It set `"active": false` on the user, so the account is disabled but still there. That makes sense for auditing.
 
-![Step 10a – Leaver in Okta](screenshots/10a-leaver-okta.png)
-![Step 10b – Leaver request log](screenshots/10b-leaver-log.png)
+![Leaver in Okta](screenshots/10a-leaver-okta.png)
+![Leaver log](screenshots/10b-leaver-log.png)
 
-### Step 11: 👥 Group Push
+### 11. Group push
 
-Create a group in Okta (e.g. `Lab-Sales`), add users, then **Push Groups tab → Push Groups → find by name**.
+Created a group called `Lab-Sales`, added the user, and pushed it from the **Push Groups** tab.
 
-**Expected:** `POST /scim/v2/Groups` → `201 Created`, followed by `PATCH` requests for membership changes
+Okta created the group with `POST /scim/v2/Groups`, then sent `PATCH` requests whenever membership changed.
 
-![Step 11a – Group Push in Okta](screenshots/11a-group-push-okta.png)
-![Step 11b – Group Push request log](screenshots/11b-group-push-log.png)
+![Group push in Okta](screenshots/11a-group-push-okta.png)
+![Group push log](screenshots/11b-group-push-log.png)
 
-### Step 12: Verify the target app's state
+### 12. Check the end result
 
-Open `http://localhost:8080/` to see every user and group the server holds.
+`http://localhost:8080/` shows everything the server is holding.
 
-![Step 12 – Final state](screenshots/12-final-state.png)
+![Final state](screenshots/12-final-state.png)
 
 ---
 
-## 📊 Results
+## Results
 
-| Lifecycle Event | Okta Action | SCIM Request | Result |
+| Event | What I did in Okta | Request Okta sent | Response |
 |---|---|---|---|
-| Joiner | Assign user to app | `POST /Users` | <!-- e.g. 201 Created --> |
-| Mover | Update profile attribute | `PUT /Users/{id}` | <!-- --> |
-| Leaver | Deactivate / unassign user | `PATCH /Users/{id}` (`active: false`) | <!-- --> |
-| Group Push | Push group + members | `POST /Groups`, `PATCH /Groups/{id}` | <!-- --> |
+| Joiner | Assigned user to app | `POST /Users` | |
+| Mover | Changed title/department | `PUT /Users/{id}` | |
+| Leaver | Deactivated user | `active: false` | |
+| Group push | Pushed `Lab-Sales` | `POST /Groups`, then `PATCH` | |
+
+## Problems I ran into
+
+<!-- Write these as they happen, in your own words. Example: -->
+<!-- - **Connector test failed with a 401.** I'd pasted the token with "Bearer " in front, so Okta sent "Bearer Bearer ...". Removed it and the test passed. -->
+
+## What I took away from it
+
+<!-- 3-4 short bullets, your own words -->
 
 ---
 
-## 🛠️ Issues I Hit and How I Fixed Them
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| <!-- e.g. Connector test returned 401 --> | <!-- --> | <!-- --> |
-
----
-
-## 🧠 What I Learned
-
-- <!-- Write 3–4 bullets in your own words after finishing the lab -->
-
----
-
-## 🔗 Related Projects
-
-- [Hybrid Identity Sync: On-Prem AD → Entra ID → Okta](https://github.com/Christiansimss/Hybrid-Identity-Sync-On-Prem-AD---Entra-ID---Okta)
-- [Full IAM portfolio](https://github.com/Christiansimss)
+Other labs: [Hybrid Identity: AD → Entra ID → Okta](https://github.com/Christiansimss/Hybrid-Identity-Sync-On-Prem-AD---Entra-ID---Okta) · [all projects](https://github.com/Christiansimss)
