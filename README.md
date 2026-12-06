@@ -6,7 +6,7 @@ I built a Python SCIM 2.0 server and connected it to Okta Lifecycle Management t
 
 ## 💡 Why I Built This
 
-In IT support at Kaiser Permanente and Sutter Health, I handled the manual side of access: creating accounts for new hires, updating access when people changed roles, and chasing down accounts that were never disabled when someone left. This lab automates that entire lifecycle so the identity provider, not a ticket queue, keeps every downstream app in sync.
+Manual account management is slow and risky: new hires wait days for access, role changes leave people with permissions they no longer need, and accounts stay active after someone leaves. I built this lab to learn how organizations automate that entire lifecycle, so the identity provider, not a ticket queue, keeps every downstream app in sync.
 
 ---
 
